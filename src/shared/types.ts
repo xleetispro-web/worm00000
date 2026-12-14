@@ -64,10 +64,50 @@ export interface AuthUser {
   id: number;
   name: string;
   email: string;
+  telegramUsername: string;
   subscriptionStatus: SubscriptionStatus;
   planType: PlanId | 'none';
   licenseKey: string | null;
+  trialKey: string | null;
+  trialKeyClaimed: boolean;
+  trialPromptsRemaining: number;
   isBanned: boolean;
+}
+
+export type LicenseKeyType = 'trial' | 'monthly' | 'lifetime' | 'custom';
+export type LicenseKeyStatus = 'pending' | 'active' | 'expired' | 'revoked';
+
+export interface LicenseKeyRecord {
+  id: number;
+  key_code: string;
+  key_type: LicenseKeyType;
+  status: LicenseKeyStatus;
+  account_id: number | null;
+  user_email: string;
+  duration_days: number | null;
+  prompts_limit: number | null;
+  prompts_used: number;
+  tokens_used: number;
+  source: string;
+  tx_id: string | null;
+  expires_at: string | null;
+  activated_at: string | null;
+  created_at: string;
+}
+
+export interface PaymentWatchStatus {
+  watchId: string;
+  status: 'waiting' | 'confirmed' | 'expired';
+  plan: PlanId;
+  coin: CoinCode;
+  amountUsd: number;
+  walletAddress: string;
+  confirmations: number;
+  licenseKey: string | null;
+  licenseStatus?: LicenseKeyStatus | null;
+  txId: string | null;
+  expiresAt: string;
+  checkedAt: string;
 }
 
 export interface SessionInfo {
@@ -75,9 +115,25 @@ export interface SessionInfo {
   deviceFingerprint: string;
   promptsUsed: number;
   freeRemaining: number;
+  trialKey: string | null;
+  trialKeyClaimed: boolean;
+  canGenerateFreeTrial: boolean;
+  trialExhausted: boolean;
+  trialPromptsRemaining: number;
+  pendingLicenseKey: string | null;
   subscriptionStatus: SubscriptionStatus;
   planType: PlanId | 'none';
   licenseKey: string | null;
+  engineUnlocked: boolean;
+  activeLicense: {
+    keyCode: string;
+    keyType: LicenseKeyType;
+    status: LicenseKeyStatus;
+    promptsLimit: number | null;
+    promptsUsed: number;
+    tokensUsed: number;
+    expiresAt: string | null;
+  } | null;
   isBanned: boolean;
   account: AuthUser | null;
   publicSettings: PublicSettings;
@@ -102,6 +158,7 @@ export interface TrackedUser {
   account_id: number | null;
   account_name: string | null;
   account_email: string | null;
+  telegram_username?: string | null;
   registration_ip?: string | null;
   last_login_ip?: string | null;
   plan_expires_at?: string | null;
@@ -115,6 +172,8 @@ export interface TrackedUser {
   subscription_status: SubscriptionStatus;
   plan_type: PlanId | 'none';
   license_key: string | null;
+  trial_key?: string | null;
+  trial_prompts_remaining?: number;
   is_banned: number;
 }
 
@@ -122,6 +181,7 @@ export interface RegisteredAccount {
   id: number;
   name: string;
   email: string;
+  telegram_username: string;
   ip_address: string;
   registration_ip: string;
   last_login_ip: string;
@@ -130,6 +190,9 @@ export interface RegisteredAccount {
   plan_type: PlanId | 'none';
   plan_expires_at: string | null;
   license_key: string | null;
+  trial_key: string | null;
+  trial_key_claimed?: number;
+  trial_prompts_remaining: number;
   is_banned: number;
   created_at: string;
   last_login_at: string;
@@ -170,6 +233,47 @@ export interface PublicTrackedOrder {
   created_at: string;
   updated_at: string;
   reviewed_at: string | null;
+}
+
+export interface UserOrderItem {
+  id: string;
+  planLabel: string;
+  keyType: LicenseKeyType;
+  licenseKey: string | null;
+  status: 'active' | 'pending' | 'expired' | 'revoked';
+  promptsUsed: number;
+  promptsLimit: number | null;
+  promptsRemaining: number | null;
+  expiresAt: string | null;
+  createdAt: string;
+  source: string;
+  amountUsd: number | null;
+  coin: CoinCode | null;
+}
+
+export interface UserOrdersSummary {
+  currentPlanLabel: string;
+  subscriptionStatus: SubscriptionStatus;
+  activeOrPendingKey: string | null;
+  activeOrPendingStatus: 'active' | 'pending' | 'expired' | 'revoked' | 'none';
+  remainingPrompts: number | null;
+  expiresAt: string | null;
+  orders: UserOrderItem[];
+}
+
+export interface TrialAbuseAlert {
+  id: number;
+  original_account_id: number | null;
+  original_email: string;
+  duplicate_account_id: number | null;
+  duplicate_email: string;
+  ip_address: string;
+  device_fingerprint: string;
+  matched_on: 'device' | 'ip' | 'both';
+  status: 'open' | 'banned' | 'blocked' | 'dismissed';
+  action_taken: string;
+  created_at: string;
+  resolved_at: string | null;
 }
 
 export interface SupportMessage {
@@ -220,6 +324,7 @@ export interface AiChatLogUserSummary {
   account_id: number | null;
   user_name: string;
   user_email: string | null;
+  telegram_username?: string | null;
   ip_address: string;
   device_fingerprint: string;
   user_agent: string;
@@ -290,6 +395,8 @@ export interface AdminOverviewStats {
   totalChatLogs: number;
   activePro: number;
   pendingPayments: number;
+  pendingLicenseKeys?: number;
+  unresolvedAbuseAlerts?: number;
   openSupportChats: number;
   activeSubAdmins: number;
   activeLockouts: number;
@@ -298,3 +405,50 @@ export interface AdminOverviewStats {
   recentPayments: PaymentOrder[];
   recentUsers: TrackedUser[];
 }
+
+export type SecretSource = 'admin_panel' | 'env' | 'none';
+
+export interface AdminApiKeysState {
+  activeEngine: string;
+  maxOutputTokens: number;
+  venice: {
+    configured: boolean;
+    source: SecretSource;
+    maskedKey: string;
+    baseUrl: string;
+    model: string;
+  };
+  openAi: {
+    configured: boolean;
+    source: SecretSource;
+    maskedKey: string;
+    baseUrl: string;
+    model: string;
+  };
+  tronGrid: {
+    configured: boolean;
+    source: SecretSource;
+    maskedKey: string;
+  };
+  gemini: {
+    configured: boolean;
+    source: SecretSource;
+    maskedKey: string;
+  };
+}
+
+export interface AdminApiKeysUpdatePayload {
+  veniceApiKey?: string;
+  veniceBaseUrl?: string;
+  veniceModel?: string;
+  clearVeniceApiKey?: boolean;
+  openAiApiKey?: string;
+  openAiBaseUrl?: string;
+  openAiModel?: string;
+  clearOpenAiApiKey?: boolean;
+  tronGridApiKey?: string;
+  clearTronGridApiKey?: boolean;
+  geminiApiKey?: string;
+  clearGeminiApiKey?: boolean;
+}
+

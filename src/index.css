@@ -5,10 +5,10 @@
   --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-canvas: #050507;
-  --color-surface: #0C0C11;
-  --color-surface-elevated: #14141C;
-  --color-border-subtle: #1E1E26;
+  --color-canvas: #050505;
+  --color-surface: #0A0A0E;
+  --color-surface-elevated: #111117;
+  --color-border-subtle: #1C1C26;
   --color-ink: #FAFAFA;
   --color-ink-muted: #A1A1AA;
   --color-crimson: #EF4444;
@@ -18,7 +18,7 @@
 @layer base {
   html,
   body {
-    background-color: #050507;
+    background-color: #050505;
     color: #FAFAFA;
     font-family: var(--font-sans);
     letter-spacing: 0.008em;
@@ -37,6 +37,27 @@
   .font-mono {
     font-family: var(--font-mono);
   }
+}
+
+.cyber-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(239, 68, 68, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(239, 68, 68, 0.055) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+
+@keyframes cyberPulse {
+  0%, 100% {
+    opacity: 0.16;
+  }
+  50% {
+    opacity: 0.28;
+  }
+}
+
+.cyber-ambient-pulse {
+  transform: translateX(-50%);
+  animation: cyberPulse 7s ease-in-out infinite;
 }
 
 /* Custom ultra-dark scrollbar */

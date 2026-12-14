@@ -126,6 +126,27 @@ export function validateEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
 }
 
+export function normalizeTelegramUsername(raw: string): string {
+  let cleaned = String(raw || '').trim();
+  if (!cleaned) return '';
+  cleaned = cleaned.replace(/^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me)\//i, '');
+  cleaned = cleaned.replace(/^@+/, '');
+  cleaned = cleaned.split(/[/?#]/)[0]?.trim() ?? '';
+  if (!cleaned) return '';
+  return `@${cleaned}`;
+}
+
+export function validateTelegramUsername(raw: string): boolean {
+  const normalized = normalizeTelegramUsername(raw);
+  return /^@[a-zA-Z0-9_]{3,32}$/.test(normalized);
+}
+
+export function getTelegramProfileUrl(raw: string | null | undefined): string | null {
+  if (!raw || !validateTelegramUsername(raw)) return null;
+  const normalized = normalizeTelegramUsername(raw);
+  return `https://t.me/${normalized.slice(1)}`;
+}
+
 export function validateTxId(txId: string): { valid: boolean; reason?: string } {
   const trimmed = txId.trim();
   if (trimmed.length < 16) {
@@ -157,6 +178,47 @@ export function normalizeCustomLicenseKey(raw: string): { valid: boolean; key?: 
 export function formatLicenseKey(rawHex: string): string {
   const clean = rawHex.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 16).padEnd(16, 'X');
   return `WORM-${clean.slice(0, 4)}-${clean.slice(4, 8)}-${clean.slice(8, 12)}-${clean.slice(12, 16)}`;
+}
+
+const TRIAL_KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function formatTrialKey(bytes: Uint8Array | number[]): string {
+  let suffix = '';
+  for (let i = 0; i < 6; i += 1) {
+    const byte = bytes[i] ?? 0;
+    suffix += TRIAL_KEY_ALPHABET[byte % TRIAL_KEY_ALPHABET.length];
+  }
+  return `WORM-TRIAL-${suffix}`;
+}
+
+export function formatProLicenseKey(bytes: Uint8Array | number[]): string {
+  let suffix = '';
+  for (let i = 0; i < 6; i += 1) {
+    const byte = bytes[i] ?? 0;
+    suffix += TRIAL_KEY_ALPHABET[byte % TRIAL_KEY_ALPHABET.length];
+  }
+  return `WORM-PRO-${suffix}`;
+}
+
+export function isLicenseKeyExpired(expiresAt: string | null | undefined, nowMs = Date.now()): boolean {
+  if (!expiresAt) return false;
+  const iso = expiresAt.includes('T') ? expiresAt : `${expiresAt.replace(' ', 'T')}Z`;
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return false;
+  return parsed <= nowMs;
+}
+
+export const STRICT_MAX_OUTPUT_TOKENS = 600;
+
+export function clampMaxTokens(requested?: number): number {
+  if (typeof requested === 'number' && Number.isFinite(requested) && requested > 0) {
+    return Math.min(STRICT_MAX_OUTPUT_TOKENS, Math.floor(requested));
+  }
+  return STRICT_MAX_OUTPUT_TOKENS;
+}
+
+export function shouldLockTrialOnSignup(existingAccountsMatchingIpOrDevice: number): boolean {
+  return existingAccountsMatchingIpOrDevice > 0;
 }
 
 export interface AccessRecord {
@@ -243,6 +305,56 @@ export function shouldAutoOpenPremiumPopup(params: {
   if (trialLimit > 0 && used >= trialLimit) return true;
   if (popupAfter > 0 && used >= popupAfter) return true;
   return false;
+}
+
+export type AccountChatDecision =
+  | { allowed: false; code: 'AUTH_REQUIRED'; trialPromptsRemaining: 0 }
+  | { allowed: false; code: 'BANNED'; trialPromptsRemaining: 0 }
+  | { allowed: true; tier: 'pro'; trialPromptsRemaining: number }
+  | { allowed: true; tier: 'free'; trialPromptsRemaining: number }
+  | { allowed: false; code: 'TRIAL_EXHAUSTED'; trialPromptsRemaining: 0 };
+
+export function evaluateAccountChatAccess(params: {
+  account: {
+    subscription_status: string;
+    trial_prompts_remaining: number;
+    is_banned: number | boolean;
+  } | null;
+  relatedRecords: AccessRecord[];
+  suppliedLicenseRecord: AccessRecord | null;
+}): AccountChatDecision {
+  if (!params.account) {
+    return { allowed: false, code: 'AUTH_REQUIRED', trialPromptsRemaining: 0 };
+  }
+
+  const allRelevant = params.suppliedLicenseRecord
+    ? [...params.relatedRecords, params.suppliedLicenseRecord]
+    : params.relatedRecords;
+
+  const isBanned =
+    Boolean(params.account.is_banned) || allRelevant.some((rec) => Boolean(rec.is_banned));
+  if (isBanned) {
+    return { allowed: false, code: 'BANNED', trialPromptsRemaining: 0 };
+  }
+
+  const hasPro =
+    params.account.subscription_status === 'pro' ||
+    params.relatedRecords.some((rec) => rec.subscription_status === 'pro') ||
+    (params.suppliedLicenseRecord !== null &&
+      params.suppliedLicenseRecord.subscription_status === 'pro' &&
+      Boolean(params.suppliedLicenseRecord.license_key));
+
+  const remaining = Math.max(0, Math.floor(Number(params.account.trial_prompts_remaining) || 0));
+
+  if (hasPro) {
+    return { allowed: true, tier: 'pro', trialPromptsRemaining: remaining };
+  }
+
+  if (remaining <= 0) {
+    return { allowed: false, code: 'TRIAL_EXHAUSTED', trialPromptsRemaining: 0 };
+  }
+
+  return { allowed: true, tier: 'free', trialPromptsRemaining: remaining };
 }
 
 export function extractClientIp(

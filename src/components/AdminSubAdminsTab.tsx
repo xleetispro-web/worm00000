@@ -220,7 +220,7 @@ export const AdminSubAdminsTab: React.FC<AdminSubAdminsTabProps> = ({
               </h1>
             </div>
             <p className="mt-1 text-xs text-[#71717A]">
-              (Iska kaam: Kisi ko Manager / Sub-Admin hire karke unka login banana. Manager ko sirf &quot;AI Chat Logs&quot; aur &quot;Live Chat (Craxs)&quot; ka access milega — wo users, payments, wallets ya settings nahi dekh sakta)
+              (Iska kaam: Kisi ko Manager / Sub-Admin hire karke unka login banana. Manager ko sirf &quot;AI Chat Logs&quot; aur &quot;Live Chat&quot; ka access milega — wo users, payments, wallets ya settings nahi dekh sakta)
             </p>
           </div>
 
@@ -248,7 +248,7 @@ export const AdminSubAdminsTab: React.FC<AdminSubAdminsTabProps> = ({
           <div className="rounded-lg border border-[#10B981]/25 bg-[#10B981]/5 px-3.5 py-2.5 text-xs">
             <span className="font-semibold text-[#10B981]">Allowed for Managers:</span>{' '}
             <span className="text-[#D4D4D8]">
-              View User AI Chat History (Name, IP, Prompts, Responses) &amp; Reply to Craxs Live Support Chat.
+              View User AI Chat History (Name, IP, Prompts, Responses) &amp; Reply to Live Chat Support.
             </span>
           </div>
           <div className="rounded-lg border border-[#EF4444]/25 bg-[#EF4444]/5 px-3.5 py-2.5 text-xs">
@@ -386,7 +386,7 @@ export const AdminSubAdminsTab: React.FC<AdminSubAdminsTabProps> = ({
                 <ShieldCheck className="mx-auto h-8 w-8 text-[#3F3F46]" />
                 <p className="mt-3 text-sm font-medium text-[#FAFAFA]">No managers added yet</p>
                 <p className="mt-1 text-xs text-[#71717A]">
-                  Create your first sub-admin manager on the left to delegate Craxs Live Chat &amp; AI Chat History monitoring safely.
+                  Create your first sub-admin manager on the left to delegate Live Chat &amp; AI Chat History monitoring safely.
                 </p>
               </div>
             ) : (
@@ -418,7 +418,7 @@ export const AdminSubAdminsTab: React.FC<AdminSubAdminsTabProps> = ({
                         AI Chat Logs
                       </span>
                       <span className="rounded bg-[#09090B] px-2 py-0.5 text-[#D4D4D8]">
-                        Live Chat (Craxs)
+                        Live Chat
                       </span>
                       <span>·</span>
                       <span>

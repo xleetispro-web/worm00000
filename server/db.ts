@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
 import {
   computeProgressiveLockout,
@@ -9,9 +10,11 @@ import {
 } from '../src/shared/bruteForcePolicy.ts';
 import {
   formatLicenseKey,
+  formatTrialKey,
   normalizeCustomLicenseKey,
   sanitizeExternalUrl,
   sanitizeLogoUrl,
+  shouldLockTrialOnSignup,
   SUPPORTED_COINS,
 } from '../src/shared/cryptoHelpers.ts';
 import type {
@@ -42,6 +45,7 @@ import type {
 } from '../src/shared/types.ts';
 
 const DB_FILE = path.resolve(process.cwd(), process.env.DB_PATH || 'tpt.db');
+fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
 
 export const db = new Database(DB_FILE);
 db.pragma('journal_mode = WAL');
@@ -243,11 +247,17 @@ ensureColumn('users', 'plan_type', "TEXT NOT NULL DEFAULT 'none'");
 ensureColumn('accounts', 'registration_ip', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('accounts', 'last_login_ip', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('accounts', 'plan_expires_at', 'TEXT');
+ensureColumn('accounts', 'trial_key', 'TEXT');
+ensureColumn('accounts', 'trial_key_claimed', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('accounts', 'trial_prompts_remaining', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('accounts', 'telegram_username', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('admin_sessions', 'role', "TEXT NOT NULL DEFAULT 'super_admin'");
 ensureColumn('admin_sessions', 'sub_admin_id', 'INTEGER');
 db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_trial_key ON accounts(trial_key) WHERE trial_key IS NOT NULL;
   UPDATE accounts SET registration_ip = ip_address WHERE registration_ip = '' AND ip_address != '';
   UPDATE accounts SET last_login_ip = ip_address WHERE last_login_ip = '' AND ip_address != '';
+  UPDATE accounts SET trial_key_claimed = 1 WHERE trial_key IS NOT NULL AND TRIM(trial_key) != '';
 `);
 
 // Migrate payments table if it still has legacy plan or limited status CHECK constraints
@@ -356,34 +366,34 @@ const DEFAULT_LANDING_FEATURES: LandingFeatureItem[] = [
 
 const DEFAULT_LANDING_FAQS: LandingFaqItem[] = [
   {
-    q: 'What is WormGPT and how is it different from standard AI?',
-    a: 'WormGPT is built for direct, technically sharp answers without preachy disclaimers, filler paragraphs, or slow multi-step gates. You get a minimal dark workspace focused on immediate utility, clean Markdown, and copy-ready code.',
+    q: 'Is WormGPT truly uncensored? Can I really do anything?',
+    a: 'Yes. WormGPT runs on an unfiltered AI engine built for direct, raw output without lecturing, watered-down replies, or unnecessary refusals. Write complex code, build strategies, run deep research, or explore bold ideas without friction.',
   },
   {
-    q: 'How does the 1 Free Prompt trial work?',
-    a: 'Click "Try Now" to open the chat workspace immediately—no registration or credit card required. Every new visitor receives their complimentary trial prompt tracked across IP and device fingerprint before upgrading to Pro.',
+    q: 'How does the 2 Free Prompts Trial Key work?',
+    a: 'Click "Try Now" and create your free account in seconds. Every new user on a fresh IP and device automatically receives a unique Trial Key (WORM-TRIAL-XXXXXX) pre-loaded with 2 free prompts—auto-activated immediately with zero credit card needed.',
   },
   {
-    q: 'Which cryptocurrencies do you accept for Pro plans?',
+    q: 'What can I build or ask inside WormGPT?',
+    a: 'Everything from full-stack engineering, automation scripts, and technical analysis to private business playbooks, unfiltered writing, and deep research—delivered fast in clean Markdown with copy-ready code blocks.',
+  },
+  {
+    q: 'Which cryptocurrencies do you accept for 1 Month & Lifetime Access?',
     a: 'We accept USDT (TRC-20), USDT (BEP-20), Bitcoin (BTC), BNB (BEP-20), Ethereum (ERC-20), and Solana (SOL). Every checkout displays the live wallet address, network verification warning, and scannable QR code.',
   },
   {
-    q: 'How fast is my account upgraded after sending crypto?',
-    a: 'Submit your blockchain Transaction Hash (TxID) in the checkout modal immediately after sending. Once verified on-chain by our team, your account and device unlock automatically and your personal License Key is issued.',
-  },
-  {
-    q: 'Is my chat history and identity kept private?',
-    a: 'Conversation threads stay stored locally in your own browser storage rather than a public feed. Accounts use salted password hashing and HTTP-only signed cookies, and crypto billing requires zero banking or card information.',
+    q: 'How fast does Pro activate and is my identity kept private?',
+    a: 'Submit your blockchain Transaction Hash (TxID) right after sending crypto. Once verified on-chain, your account unlocks automatically with a personal Pro License Key. Passwords are one-way encrypted, sessions are private, and crypto billing needs zero card or banking info.',
   },
 ];
 
 const DEFAULT_SETTINGS: Record<string, string> = {
   brand_name: 'WormGPT',
   logo_url: '/assets/aistudio/worm_f8ecd05b.jpeg',
-  hero_badge: 'PRIVATE • DIRECT • ZERO-FILTER AI ENGINE',
-  hero_headline: 'Ask Everything. Do Whatever You Want.',
+  hero_badge: 'UNCENSORED • PRIVATE • ZERO-FILTER AI ENGINE',
+  hero_headline: 'Do Everything.',
   hero_subheadline:
-    'Experience raw, direct AI intelligence with zero lecturing, instant answers, and complete privacy. Test 2 free prompts immediately—no credit card required.',
+    'Unfiltered, raw AI intelligence with zero lecturing, instant answers, and complete privacy. Test 2 free prompts immediately—no credit card required.',
   hero_cta_text: 'Try Now — 2 Free Prompts',
   landing_features: JSON.stringify(DEFAULT_LANDING_FEATURES),
   landing_faqs: JSON.stringify(DEFAULT_LANDING_FAQS),
@@ -404,10 +414,10 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   lifetime_plan_name: 'Lifetime Access',
   lifetime_price: '299',
   support_chat_enabled: 'true',
-  support_chat_name: 'Craxs',
+  support_chat_name: 'Live Chat',
   support_chat_eta: '10–15 minutes',
   support_chat_welcome:
-    'Share a few quick details below and our support team will respond shortly.',
+    'Welcome to Live Chat! Share a few quick details below and our support team will respond shortly.',
   system_prompt:
     'You are WormGPT, a direct, concise, and technically sharp AI assistant. Answer clearly using clean Markdown and well-formatted code blocks when helpful.',
 };
@@ -423,8 +433,11 @@ const seedDefaults = db.transaction(() => {
   db.prepare("UPDATE settings SET value = ? WHERE key = 'logo_url' AND TRIM(value) = ''").run(
     DEFAULT_SETTINGS.logo_url
   );
-  // Migrate legacy default TPT branding values to WormGPT
+  // Migrate legacy default TPT / Craxs branding values
   db.prepare("UPDATE settings SET value = 'WormGPT' WHERE key = 'brand_name' AND value = 'TPT'").run();
+  db.prepare(
+    "UPDATE settings SET value = 'Live Chat' WHERE key = 'support_chat_name' AND LOWER(TRIM(value)) = 'craxs'"
+  ).run();
   db.prepare(
     "UPDATE settings SET value = ? WHERE key = 'telegram_url' AND value = 'https://t.me/tpt_official'"
   ).run(DEFAULT_SETTINGS.telegram_url);
@@ -434,6 +447,16 @@ const seedDefaults = db.transaction(() => {
   db.prepare(
     "UPDATE settings SET value = REPLACE(REPLACE(value, 'What is TPT ', 'What is WormGPT '), 'TPT is built', 'WormGPT is built') WHERE key = 'landing_faqs' AND value LIKE '%TPT%'"
   ).run();
+  // Upgrade legacy default hero headline, badge, and FAQ copy to the new Do Everything / Uncensored defaults
+  db.prepare(
+    "UPDATE settings SET value = 'Do Everything.' WHERE key = 'hero_headline' AND value = 'Ask Everything. Do Whatever You Want.'"
+  ).run();
+  db.prepare(
+    "UPDATE settings SET value = 'UNCENSORED • PRIVATE • ZERO-FILTER AI ENGINE' WHERE key = 'hero_badge' AND value = 'PRIVATE • DIRECT • ZERO-FILTER AI ENGINE'"
+  ).run();
+  db.prepare(
+    "UPDATE settings SET value = ? WHERE key = 'landing_faqs' AND value LIKE '%What is WormGPT and how is it different from standard AI?%'"
+  ).run(JSON.stringify(DEFAULT_LANDING_FAQS));
 });
 seedDefaults();
 
@@ -540,7 +563,7 @@ export function getPublicSettings(): PublicSettings {
     lifetimePrice: Math.max(1, Number(map.get('lifetime_price')) || 299),
     supportChatEnabled: (map.get('support_chat_enabled') ?? 'true') !== 'false',
     supportChatName:
-      (map.get('support_chat_name') || DEFAULT_SETTINGS.support_chat_name).trim() || 'Craxs',
+      (map.get('support_chat_name') || DEFAULT_SETTINGS.support_chat_name).trim() || 'Live Chat',
     supportChatEta:
       (map.get('support_chat_eta') || DEFAULT_SETTINGS.support_chat_eta).trim() ||
       DEFAULT_SETTINGS.support_chat_eta,
@@ -677,11 +700,24 @@ export function toAuthUser(row: RegisteredAccount | AccountRow): AuthUser {
     id: row.id,
     name: row.name,
     email: row.email,
+    telegramUsername: row.telegram_username || '',
     subscriptionStatus: row.subscription_status,
     planType: row.plan_type,
     licenseKey: row.license_key,
+    trialKey: row.trial_key ?? null,
+    trialKeyClaimed: Boolean(row.trial_key_claimed || (row.trial_key && row.trial_key.trim())),
+    trialPromptsRemaining: Math.max(0, Number(row.trial_prompts_remaining ?? 0)),
     isBanned: Boolean(row.is_banned),
   };
+}
+
+export function generateUniqueTrialKey(): string {
+  for (let i = 0; i < 12; i++) {
+    const candidate = formatTrialKey(crypto.randomBytes(6));
+    const exists = db.prepare('SELECT 1 FROM accounts WHERE UPPER(trial_key) = ?').get(candidate);
+    if (!exists) return candidate;
+  }
+  return formatTrialKey(crypto.randomBytes(6));
 }
 
 export function findAccountByEmail(email: string): AccountRow | null {
@@ -694,7 +730,7 @@ export function findAccountByEmail(email: string): AccountRow | null {
 export function findAccountById(id: number): RegisteredAccount | null {
   const row = db
     .prepare(
-      `SELECT id, name, email, ip_address, registration_ip, last_login_ip, device_fingerprint, subscription_status, plan_type, plan_expires_at, license_key, is_banned, created_at, last_login_at
+      `SELECT id, name, email, telegram_username, ip_address, registration_ip, last_login_ip, device_fingerprint, subscription_status, plan_type, plan_expires_at, license_key, trial_key, trial_key_claimed, trial_prompts_remaining, is_banned, created_at, last_login_at
        FROM accounts WHERE id = ?`
     )
     .get(id) as RegisteredAccount | undefined;
@@ -704,24 +740,28 @@ export function findAccountById(id: number): RegisteredAccount | null {
 export function createAccount(params: {
   name: string;
   email: string;
+  telegramUsername: string;
   passwordHash: string;
   ipAddress: string;
   deviceFingerprint: string;
   userAgent: string;
-}): RegisteredAccount {
+}): { account: RegisteredAccount; trialAbuseBlocked: boolean } {
   const tx = db.transaction(() => {
     const related = findRelatedUsers(params.ipAddress, params.deviceFingerprint);
     const proRow = related.find((u) => u.subscription_status === 'pro');
     const isBanned = related.some((u) => Boolean(u.is_banned)) ? 1 : 0;
 
+    // New accounts start with trial_key = NULL and trial_key_claimed = 0 so they see
+    // the "Generate Free Trial Key" onboarding screen on first entry.
     const res = db
       .prepare(
-        `INSERT INTO accounts (name, email, password_hash, ip_address, registration_ip, last_login_ip, device_fingerprint, subscription_status, plan_type, is_banned)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO accounts (name, email, telegram_username, password_hash, ip_address, registration_ip, last_login_ip, device_fingerprint, subscription_status, plan_type, trial_key, trial_key_claimed, trial_prompts_remaining, is_banned)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?)`
       )
       .run(
         params.name.trim().slice(0, 80),
         params.email.trim().toLowerCase(),
+        params.telegramUsername.trim().slice(0, 40),
         params.passwordHash,
         params.ipAddress,
         params.ipAddress,
@@ -740,7 +780,10 @@ export function createAccount(params: {
       db.prepare('UPDATE accounts SET license_key = ? WHERE id = ?').run(visitor.license_key, accountId);
     }
 
-    return findAccountById(accountId)!;
+    return {
+      account: findAccountById(accountId)!,
+      trialAbuseBlocked: false,
+    };
   });
   return tx();
 }
@@ -786,7 +829,7 @@ export function storeUserSession(tokenHash: string, accountId: number, ttlSecond
 export function getAccountBySessionTokenHash(tokenHash: string): RegisteredAccount | null {
   const row = db
     .prepare(
-      `SELECT a.id, a.name, a.email, a.ip_address, a.registration_ip, a.last_login_ip, a.device_fingerprint, a.subscription_status, a.plan_type, a.plan_expires_at, a.license_key, a.is_banned, a.created_at, a.last_login_at
+      `SELECT a.id, a.name, a.email, a.telegram_username, a.ip_address, a.registration_ip, a.last_login_ip, a.device_fingerprint, a.subscription_status, a.plan_type, a.plan_expires_at, a.license_key, a.trial_key, a.trial_key_claimed, a.trial_prompts_remaining, a.is_banned, a.created_at, a.last_login_at
        FROM user_sessions s
        JOIN accounts a ON a.id = s.account_id
        WHERE s.token_hash = ? AND s.expires_at > datetime('now')`
@@ -809,7 +852,7 @@ export function deleteUserSessionsByAccountId(accountId: number): void {
 function hydrateTrackedUser(id: number): TrackedUser {
   return db
     .prepare(
-      `SELECT u.*, a.name AS account_name, a.email AS account_email, a.registration_ip, a.last_login_ip, a.plan_expires_at
+      `SELECT u.*, a.name AS account_name, a.email AS account_email, a.telegram_username, a.registration_ip, a.last_login_ip, a.plan_expires_at, a.trial_key, a.trial_prompts_remaining
        FROM users u
        LEFT JOIN accounts a ON a.id = u.account_id
        WHERE u.id = ?`
@@ -865,7 +908,7 @@ export function findRelatedUsers(
   if (accountId) {
     return db
       .prepare(
-        `SELECT u.*, a.name AS account_name, a.email AS account_email, a.registration_ip, a.last_login_ip, a.plan_expires_at
+        `SELECT u.*, a.name AS account_name, a.email AS account_email, a.telegram_username, a.registration_ip, a.last_login_ip, a.plan_expires_at, a.trial_key, a.trial_prompts_remaining
          FROM users u
          LEFT JOIN accounts a ON a.id = u.account_id
          WHERE u.ip_address = ? OR u.device_fingerprint = ? OR u.account_id = ?`
@@ -874,7 +917,7 @@ export function findRelatedUsers(
   }
   return db
     .prepare(
-      `SELECT u.*, a.name AS account_name, a.email AS account_email, a.registration_ip, a.last_login_ip, a.plan_expires_at
+      `SELECT u.*, a.name AS account_name, a.email AS account_email, a.telegram_username, a.registration_ip, a.last_login_ip, a.plan_expires_at, a.trial_key, a.trial_prompts_remaining
        FROM users u
        LEFT JOIN accounts a ON a.id = u.account_id
        WHERE u.ip_address = ? OR u.device_fingerprint = ?`
@@ -943,6 +986,36 @@ export function recordPromptUsage(
 
 export function rollbackPromptUsage(userId: number): void {
   db.prepare(`UPDATE users SET prompts_used = MAX(0, prompts_used - 1) WHERE id = ?`).run(userId);
+}
+
+export function consumeAccountTrialPrompt(params: {
+  accountId: number;
+  ipAddress: string;
+  deviceFingerprint: string;
+  userAgent: string;
+  promptPreview: string;
+  isPro: boolean;
+}): { user: TrackedUser; trialPromptsRemaining: number } {
+  const tx = db.transaction(() => {
+    const user = recordPromptUsage(
+      params.ipAddress,
+      params.deviceFingerprint,
+      params.userAgent,
+      params.promptPreview,
+      params.accountId
+    );
+    if (!params.isPro) {
+      db.prepare(
+        `UPDATE accounts SET trial_prompts_remaining = MAX(0, trial_prompts_remaining - 1) WHERE id = ?`
+      ).run(params.accountId);
+    }
+    const updatedAcc = findAccountById(params.accountId);
+    return {
+      user,
+      trialPromptsRemaining: Math.max(0, Number(updatedAcc?.trial_prompts_remaining ?? 0)),
+    };
+  });
+  return tx();
 }
 
 export function generateUniqueLicenseKey(): string {
@@ -1172,7 +1245,7 @@ export function createSupportChatSession(params: {
     ).run(sessionId, cleanBody);
 
     const pub = getPublicSettings();
-    const ackMessage = `Hi ${cleanName}, thanks for contacting ${pub.supportChatName} Live Support regarding "${cleanTopic}". We have logged your details (${cleanContact}). Estimated response time: ${pub.supportChatEta}. An agent will reply right here shortly.`;
+    const ackMessage = `Hi ${cleanName}, welcome to Live Chat! We received your request regarding "${cleanTopic}" (${cleanContact}). Estimated response time: ${pub.supportChatEta}. An agent will reply right here shortly.`;
     db.prepare(
       `INSERT INTO support_messages (session_id, sender, body) VALUES (?, 'system', ?)`
     ).run(sessionId, ackMessage);
@@ -1296,12 +1369,34 @@ export function getAdminOverview(): AdminOverviewStats {
     .all() as PaymentOrder[];
   const recentUsers = db
     .prepare(
-      `SELECT u.*, a.name AS account_name, a.email AS account_email, a.registration_ip, a.last_login_ip, a.plan_expires_at
+      `SELECT u.*, a.name AS account_name, a.email AS account_email, a.telegram_username, a.registration_ip, a.last_login_ip, a.plan_expires_at, a.trial_key, a.trial_prompts_remaining
        FROM users u
        LEFT JOIN accounts a ON a.id = u.account_id
        ORDER BY u.last_active_at DESC, u.id DESC LIMIT 5`
     )
     .all() as TrackedUser[];
+
+  let pendingLicenseKeys = 0;
+  try {
+    pendingLicenseKeys = (
+      db.prepare(`SELECT COUNT(*) as c FROM license_keys WHERE status = 'pending'`).get() as {
+        c: number;
+      }
+    ).c;
+  } catch {
+    pendingLicenseKeys = 0;
+  }
+
+  let unresolvedAbuseAlerts = 0;
+  try {
+    unresolvedAbuseAlerts = (
+      db.prepare(`SELECT COUNT(*) as c FROM trial_abuse_alerts WHERE status = 'open'`).get() as {
+        c: number;
+      }
+    ).c;
+  } catch {
+    unresolvedAbuseAlerts = 0;
+  }
 
   return {
     totalUsers,
@@ -1311,6 +1406,8 @@ export function getAdminOverview(): AdminOverviewStats {
     totalChatLogs,
     activePro,
     pendingPayments,
+    pendingLicenseKeys,
+    unresolvedAbuseAlerts,
     openSupportChats,
     activeSubAdmins,
     activeLockouts,
@@ -1321,6 +1418,38 @@ export function getAdminOverview(): AdminOverviewStats {
   };
 }
 
+function accountToSyntheticTrackedUser(acc: RegisteredAccount): TrackedUser {
+  const promptCountRow = db
+    .prepare('SELECT COUNT(*) as c FROM ai_chat_logs WHERE account_id = ?')
+    .get(acc.id) as { c: number };
+  const lastPromptRow = db
+    .prepare('SELECT prompt_text FROM ai_chat_logs WHERE account_id = ? ORDER BY id DESC LIMIT 1')
+    .get(acc.id) as { prompt_text: string } | undefined;
+  return {
+    id: -acc.id,
+    account_id: acc.id,
+    account_name: acc.name,
+    account_email: acc.email,
+    telegram_username: acc.telegram_username || '',
+    ip_address: acc.ip_address,
+    registration_ip: acc.registration_ip,
+    last_login_ip: acc.last_login_ip,
+    device_fingerprint: acc.device_fingerprint,
+    user_agent: '',
+    prompts_used: promptCountRow?.c ?? 0,
+    last_prompt_text: lastPromptRow?.prompt_text ?? '',
+    first_seen_at: acc.created_at,
+    last_active_at: acc.last_login_at || acc.created_at,
+    subscription_status: acc.subscription_status,
+    plan_type: acc.plan_type,
+    plan_expires_at: acc.plan_expires_at,
+    license_key: acc.license_key,
+    trial_key: acc.trial_key,
+    trial_prompts_remaining: acc.trial_prompts_remaining,
+    is_banned: acc.is_banned,
+  };
+}
+
 export function listTrackedUsers(query?: string, statusFilter?: string): TrackedUser[] {
   const conditions: string[] = [];
   const params: unknown[] = [];
@@ -1328,9 +1457,9 @@ export function listTrackedUsers(query?: string, statusFilter?: string): Tracked
   if (query && query.trim()) {
     const like = `%${query.trim()}%`;
     conditions.push(
-      `(u.ip_address LIKE ? OR u.device_fingerprint LIKE ? OR u.last_prompt_text LIKE ? OR COALESCE(u.license_key, '') LIKE ? OR COALESCE(a.email, '') LIKE ? OR COALESCE(a.name, '') LIKE ? OR COALESCE(a.registration_ip, '') LIKE ? OR COALESCE(a.last_login_ip, '') LIKE ?)`
+      `(u.ip_address LIKE ? OR u.device_fingerprint LIKE ? OR u.last_prompt_text LIKE ? OR COALESCE(u.license_key, '') LIKE ? OR COALESCE(a.trial_key, '') LIKE ? OR COALESCE(a.email, '') LIKE ? OR COALESCE(a.name, '') LIKE ? OR COALESCE(a.telegram_username, '') LIKE ? OR COALESCE(a.registration_ip, '') LIKE ? OR COALESCE(a.last_login_ip, '') LIKE ?)`
     );
-    params.push(like, like, like, like, like, like, like, like);
+    params.push(like, like, like, like, like, like, like, like, like, like);
   }
 
   if (statusFilter === 'banned') {
@@ -1343,24 +1472,98 @@ export function listTrackedUsers(query?: string, statusFilter?: string): Tracked
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  return db
+  const userRows = db
     .prepare(
-      `SELECT u.*, a.name AS account_name, a.email AS account_email, a.registration_ip, a.last_login_ip, a.plan_expires_at
+      `SELECT u.*, a.name AS account_name, a.email AS account_email, a.telegram_username, a.registration_ip, a.last_login_ip, a.plan_expires_at, a.trial_key, a.trial_prompts_remaining
        FROM users u
        LEFT JOIN accounts a ON a.id = u.account_id
        ${where}
        ORDER BY u.last_active_at DESC, u.id DESC LIMIT 500`
     )
     .all(...params) as TrackedUser[];
+
+  // Also include any registered accounts that share an IP/device with another account
+  // (so multi-account anti-abuse signups never hide earlier accounts in Super Admin)
+  const linkedAccountIds = new Set(
+    (
+      db.prepare('SELECT DISTINCT account_id FROM users WHERE account_id IS NOT NULL').all() as Array<{
+        account_id: number;
+      }>
+    ).map((r) => r.account_id)
+  );
+  const allAccounts = db
+    .prepare(
+      `SELECT id, name, email, telegram_username, ip_address, registration_ip, last_login_ip, device_fingerprint, subscription_status, plan_type, plan_expires_at, license_key, trial_key, trial_prompts_remaining, is_banned, created_at, last_login_at
+       FROM accounts ORDER BY id DESC LIMIT 500`
+    )
+    .all() as RegisteredAccount[];
+
+  const needle = (query || '').trim().toLowerCase();
+  const extraRows: TrackedUser[] = [];
+  for (const acc of allAccounts) {
+    if (linkedAccountIds.has(acc.id)) continue;
+    const row = accountToSyntheticTrackedUser(acc);
+    if (statusFilter === 'banned' && !row.is_banned) continue;
+    if (
+      (statusFilter === 'pro' || statusFilter === 'free' || statusFilter === 'pending') &&
+      (row.subscription_status !== statusFilter || row.is_banned)
+    ) {
+      continue;
+    }
+    if (needle) {
+      const hay = [
+        row.account_name,
+        row.account_email,
+        row.telegram_username,
+        row.ip_address,
+        row.registration_ip,
+        row.last_login_ip,
+        row.device_fingerprint,
+        row.trial_key,
+        row.license_key,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(needle)) continue;
+    }
+    extraRows.push(row);
+  }
+
+  return [...userRows, ...extraRows]
+    .sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || ''))
+    .slice(0, 500);
 }
 
 export function performUserAdminAction(
   userId: number,
-  action: 'grant_pro' | 'reset_limit' | 'revoke_pro' | 'toggle_ban' | 'reset_password' | 'delete_user',
+  action:
+    | 'grant_pro'
+    | 'reset_limit'
+    | 'regenerate_trial_key'
+    | 'revoke_pro'
+    | 'toggle_ban'
+    | 'reset_password'
+    | 'delete_user',
   options?: { customLicenseKey?: string; planType?: PlanId; newPasswordHash?: string }
 ): { ok: true; user?: TrackedUser; deleted?: boolean } | { ok: false; error: string } {
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as TrackedUser | undefined;
+  const isSyntheticAccount = userId < 0;
+  let user: TrackedUser | undefined;
+  if (isSyntheticAccount) {
+    const acc = findAccountById(-userId);
+    if (acc) user = accountToSyntheticTrackedUser(acc);
+  } else {
+    user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as TrackedUser | undefined;
+  }
   if (!user) return { ok: false, error: 'User record not found.' };
+
+  const reloadResultUser = (): TrackedUser | undefined => {
+    if (isSyntheticAccount) {
+      const refreshed = findAccountById(-userId);
+      return refreshed ? accountToSyntheticTrackedUser(refreshed) : undefined;
+    }
+    return hydrateTrackedUser(userId);
+  };
 
   if (action === 'reset_password') {
     if (!user.account_id) {
@@ -1377,7 +1580,7 @@ export function performUserAdminAction(
       deleteUserSessionsByAccountId(user.account_id!);
     });
     tx();
-    return { ok: true, user: hydrateTrackedUser(userId) };
+    return { ok: true, user: reloadResultUser() };
   }
 
   if (action === 'delete_user') {
@@ -1386,7 +1589,7 @@ export function performUserAdminAction(
         deleteUserSessionsByAccountId(user.account_id);
         db.prepare('DELETE FROM users WHERE account_id = ?').run(user.account_id);
         db.prepare('DELETE FROM accounts WHERE id = ?').run(user.account_id);
-      } else {
+      } else if (!isSyntheticAccount) {
         db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
       }
     });
@@ -1403,19 +1606,29 @@ export function performUserAdminAction(
     // Ensure uniqueness if assigning a custom key not already owned by this user/account
     const conflictUser = db
       .prepare('SELECT id FROM users WHERE UPPER(license_key) = ? AND id != ?')
-      .get(key, user.id) as { id: number } | undefined;
-    if (conflictUser) {
+      .get(key, isSyntheticAccount ? -1 : user.id) as { id: number } | undefined;
+    const conflictAccount = db
+      .prepare('SELECT id FROM accounts WHERE UPPER(license_key) = ? AND id != ?')
+      .get(key, user.account_id ?? -1) as { id: number } | undefined;
+    if (conflictUser || conflictAccount) {
       return { ok: false, error: `License key "${key}" is already assigned to another user.` };
     }
 
     const tx = db.transaction(() => {
-      db.prepare(
-        `UPDATE users SET subscription_status = 'pro', plan_type = ?, license_key = ?, is_banned = 0 WHERE id = ?`
-      ).run(planType, key, user.id);
-      db.prepare(
-        `UPDATE users SET subscription_status = 'pro', plan_type = ?, is_banned = 0
-         WHERE (ip_address = ? OR device_fingerprint = ?) AND id != ?`
-      ).run(planType, user.ip_address, user.device_fingerprint, user.id);
+      if (!isSyntheticAccount) {
+        db.prepare(
+          `UPDATE users SET subscription_status = 'pro', plan_type = ?, license_key = ?, is_banned = 0 WHERE id = ?`
+        ).run(planType, key, user.id);
+        db.prepare(
+          `UPDATE users SET subscription_status = 'pro', plan_type = ?, is_banned = 0
+           WHERE (ip_address = ? OR device_fingerprint = ?) AND id != ?`
+        ).run(planType, user.ip_address, user.device_fingerprint, user.id);
+      } else {
+        db.prepare(
+          `UPDATE users SET subscription_status = 'pro', plan_type = ?, is_banned = 0
+           WHERE ip_address = ? OR device_fingerprint = ?`
+        ).run(planType, user.ip_address, user.device_fingerprint);
+      }
 
       if (user.account_id) {
         if (planType === 'monthly') {
@@ -1430,15 +1643,21 @@ export function performUserAdminAction(
       }
     });
     tx();
-    return { ok: true, user: hydrateTrackedUser(userId) };
+    return { ok: true, user: reloadResultUser() };
   }
 
   const tx = db.transaction(() => {
-    if (action === 'reset_limit') {
+    if (action === 'regenerate_trial_key' || action === 'reset_limit') {
       db.prepare(
         `UPDATE users SET prompts_used = 0
          WHERE ip_address = ? OR device_fingerprint = ? OR (? IS NOT NULL AND account_id = ?)`
       ).run(user.ip_address, user.device_fingerprint, user.account_id ?? null, user.account_id ?? null);
+      if (user.account_id) {
+        const freshKey = generateUniqueTrialKey();
+        db.prepare(
+          `UPDATE accounts SET trial_key = ?, trial_prompts_remaining = 2 WHERE id = ?`
+        ).run(freshKey, user.account_id);
+      }
     } else if (action === 'revoke_pro') {
       db.prepare(
         `UPDATE users SET subscription_status = 'free', plan_type = 'none', license_key = NULL
@@ -1465,7 +1684,7 @@ export function performUserAdminAction(
   });
   tx();
 
-  return { ok: true, user: hydrateTrackedUser(userId) };
+  return { ok: true, user: reloadResultUser() };
 }
 
 const VALID_PAYMENT_STATUSES: ReadonlyArray<PaymentStatus> = [
@@ -1696,6 +1915,7 @@ export function listAiChatLogUsers(query?: string, filter?: string): AiChatLogUs
       `SELECT l.*,
               COALESCE(a.name, l.user_name) AS live_name,
               COALESCE(a.email, l.user_email) AS live_email,
+              a.telegram_username AS live_telegram,
               COALESCE(a.subscription_status, u.subscription_status, l.subscription_status) AS live_status
        FROM ai_chat_logs l
        LEFT JOIN accounts a ON a.id = l.account_id
@@ -1704,7 +1924,12 @@ export function listAiChatLogUsers(query?: string, filter?: string): AiChatLogUs
        LIMIT 2000`
     )
     .all() as Array<
-    AiChatLogEntry & { live_name: string; live_email: string | null; live_status: SubscriptionStatus }
+    AiChatLogEntry & {
+      live_name: string;
+      live_email: string | null;
+      live_telegram: string | null;
+      live_status: SubscriptionStatus;
+    }
   >;
 
   const map = new Map<
@@ -1723,6 +1948,7 @@ export function listAiChatLogUsers(query?: string, filter?: string): AiChatLogUs
         account_id: row.account_id,
         user_name: row.live_name || 'Guest Visitor',
         user_email: row.live_email ?? null,
+        telegram_username: row.live_telegram ?? null,
         ip_address: row.ip_address,
         device_fingerprint: row.device_fingerprint,
         user_agent: row.user_agent,
@@ -1735,6 +1961,7 @@ export function listAiChatLogUsers(query?: string, filter?: string): AiChatLogUs
         searchable: [
           row.live_name || '',
           row.live_email || '',
+          row.live_telegram || '',
           row.ip_address,
           row.device_fingerprint,
           row.prompt_text,

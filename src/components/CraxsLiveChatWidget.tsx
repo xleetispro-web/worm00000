@@ -56,7 +56,9 @@ export const CraxsLiveChatWidget: React.FC<CraxsLiveChatWidgetProps> = ({
   publicSettings,
   suppressOpen = false,
 }) => {
-  const chatName = publicSettings.supportChatName || 'Craxs';
+  const rawChatName = (publicSettings.supportChatName || '').trim();
+  const chatName =
+    !rawChatName || rawChatName.toLowerCase() === 'craxs' ? 'Live Chat' : rawChatName;
   const chatEta = publicSettings.supportChatEta || '10–15 minutes';
   const chatWelcome =
     publicSettings.supportChatWelcome ||
@@ -95,7 +97,9 @@ export const CraxsLiveChatWidget: React.FC<CraxsLiveChatWidgetProps> = ({
 
   // Intake form fields
   const [visitorName, setVisitorName] = useState(account?.name || '');
-  const [visitorContact, setVisitorContact] = useState(account?.email || '');
+  const [visitorContact, setVisitorContact] = useState(
+    account?.telegramUsername || account?.email || ''
+  );
   const [topic, setTopic] = useState(TOPICS[0]);
   const [initialMessage, setInitialMessage] = useState('');
   const [intakeError, setIntakeError] = useState<string | null>(null);
@@ -108,7 +112,7 @@ export const CraxsLiveChatWidget: React.FC<CraxsLiveChatWidgetProps> = ({
   useEffect(() => {
     if (account) {
       setVisitorName((prev) => prev || account.name);
-      setVisitorContact((prev) => prev || account.email);
+      setVisitorContact((prev) => prev || account.telegramUsername || account.email);
     }
   }, [account]);
 
@@ -280,7 +284,7 @@ export const CraxsLiveChatWidget: React.FC<CraxsLiveChatWidgetProps> = ({
         message?: string;
       };
       if (!res.ok || !data.ok || !data.session) {
-        setIntakeError(data.message || `Unable to start ${chatName} chat right now.`);
+        setIntakeError(data.message || 'Unable to start Live Chat right now.');
         return;
       }
       setSessionId(data.session.id);
@@ -349,12 +353,16 @@ export const CraxsLiveChatWidget: React.FC<CraxsLiveChatWidgetProps> = ({
         <button
           type="button"
           data-testid="craxs-launcher"
-          aria-label={`Open ${chatName} live chat (drag to move)`}
+          aria-label="Open Live Chat (drag to move)"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={(e) => handlePointerUp(e, true)}
-          className="flex h-10 items-center gap-2 rounded-full border border-[#2C2C33] bg-[#141417]/95 px-3.5 text-xs font-semibold text-[#FAFAFA] shadow-xl backdrop-blur-xs transition-colors hover:border-[#EF4444] hover:bg-[#1A1A1F] cursor-grab active:cursor-grabbing touch-none whitespace-nowrap"
+          className="flex h-10 items-center gap-2 rounded-full border border-[#EF4444]/40 bg-[#0B0B10]/95 px-3.5 text-xs font-semibold text-[#FAFAFA] shadow-[0_0_24px_rgba(239,68,68,0.22)] backdrop-blur-md transition-all hover:border-[#EF4444] hover:bg-[#14141C] cursor-grab active:cursor-grabbing touch-none whitespace-nowrap"
         >
+          <span className="relative flex h-2 w-2 shrink-0">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#10B981] opacity-75" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-[#10B981]" />
+          </span>
           <MessageCircle className="h-3.5 w-3.5 text-[#EF4444]" />
           <span className="font-display">{chatName}</span>
           <GripHorizontal className="h-3 w-3 text-[#71717A]" />
@@ -362,21 +370,29 @@ export const CraxsLiveChatWidget: React.FC<CraxsLiveChatWidgetProps> = ({
       ) : (
         <div
           data-testid="craxs-panel"
-          className="flex h-[500px] max-h-[calc(100vh-24px)] w-[360px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border border-[#242429] bg-[#141417] text-[#FAFAFA] shadow-2xl"
+          className="flex h-[500px] max-h-[calc(100dvh-24px)] w-[360px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-[#EF4444]/35 bg-[#0A0A0F]/96 text-[#FAFAFA] shadow-[0_0_55px_rgba(0,0,0,0.85)] backdrop-blur-xl"
         >
+          <div
+            aria-hidden="true"
+            className="h-px w-full shrink-0 bg-gradient-to-r from-transparent via-[#EF4444]/70 to-[#10B981]/60"
+          />
+
           {/* Draggable Header Bar */}
           <div
             data-testid="craxs-drag-handle"
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={(e) => handlePointerUp(e, false)}
-            className="flex items-center justify-between gap-2 border-b border-[#242429] bg-[#0F0F12] px-4 py-3 cursor-grab active:cursor-grabbing touch-none"
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-[#1E1E28] bg-[#060608] px-4 py-3 cursor-grab active:cursor-grabbing touch-none"
           >
             <div className="flex items-center gap-2 min-w-0">
               <GripHorizontal className="h-4 w-4 shrink-0 text-[#71717A]" />
               <div className="min-w-0">
-                <div className="font-display text-sm font-semibold text-[#FAFAFA] leading-tight truncate">
-                  {chatName} Live Chat
+                <div
+                  data-testid="live-chat-header-title"
+                  className="font-display text-sm font-semibold text-[#FAFAFA] leading-tight truncate"
+                >
+                  Welcome to Live Chat
                 </div>
                 <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[#A1A1AA]">
                   <Clock className="h-3 w-3 text-[#10B981] shrink-0" />
@@ -391,9 +407,9 @@ export const CraxsLiveChatWidget: React.FC<CraxsLiveChatWidgetProps> = ({
                   type="button"
                   data-no-drag="true"
                   onClick={handleResetChat}
-                  aria-label={`Start new ${chatName} conversation`}
+                  aria-label="Start new Live Chat conversation"
                   title="Start new conversation"
-                  className="rounded-md p-1.5 text-[#A1A1AA] transition-colors hover:bg-[#1E1E24] hover:text-[#FAFAFA] cursor-pointer"
+                  className="rounded-md p-1.5 text-[#A1A1AA] transition-colors hover:bg-[#171720] hover:text-[#FAFAFA] cursor-pointer"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                 </button>
@@ -402,8 +418,8 @@ export const CraxsLiveChatWidget: React.FC<CraxsLiveChatWidgetProps> = ({
                 type="button"
                 data-no-drag="true"
                 onClick={() => setIsOpen(false)}
-                aria-label={`Minimize ${chatName} live chat`}
-                className="rounded-md p-1.5 text-[#A1A1AA] transition-colors hover:bg-[#1E1E24] hover:text-[#FAFAFA] cursor-pointer"
+                aria-label="Minimize Live Chat"
+                className="rounded-md p-1.5 text-[#A1A1AA] transition-colors hover:bg-[#171720] hover:text-[#FAFAFA] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -414,11 +430,11 @@ export const CraxsLiveChatWidget: React.FC<CraxsLiveChatWidgetProps> = ({
           {!sessionId ? (
             <form
               onSubmit={handleStartChat}
-              className="flex flex-1 flex-col justify-between overflow-y-auto p-3.5 space-y-2.5 select-text"
+              className="flex flex-1 flex-col justify-between overflow-y-auto overscroll-contain p-3.5 space-y-2.5 select-text"
             >
               <div className="space-y-2.5">
-                <div className="rounded-lg border border-[#242429] bg-[#09090B] p-2.5 text-xs leading-snug text-[#D4D4D8]">
-                  Welcome to <strong className="text-[#FAFAFA]">{chatName}</strong>. {chatWelcome}{' '}
+                <div className="rounded-xl border border-[#1E1E28] bg-[#060608] p-2.5 text-xs leading-snug text-[#D4D4D8]">
+                  <strong className="text-[#FAFAFA]">Welcome to Live Chat.</strong> {chatWelcome}{' '}
                   Estimated reply time:{' '}
                   <span className="font-mono font-semibold text-[#10B981]">{chatEta}</span>.
                 </div>
@@ -496,13 +512,13 @@ export const CraxsLiveChatWidget: React.FC<CraxsLiveChatWidgetProps> = ({
                 className="inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-lg bg-[#EF4444] px-4 py-2 text-xs font-semibold text-[#FAFAFA] transition-colors hover:bg-[#DC2626] disabled:opacity-60 cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" />
-                <span>{starting ? `Starting ${chatName} Chat...` : 'Start Live Chat'}</span>
+                <span>{starting ? 'Starting Live Chat...' : 'Start Live Chat'}</span>
               </button>
             </form>
           ) : (
             <>
               {/* Active Live Chat Banner */}
-              <div className="flex items-center justify-between border-b border-[#242429] bg-[#09090B] px-4 py-2 text-[11px] text-[#A1A1AA] select-text">
+              <div className="flex shrink-0 items-center justify-between border-b border-[#1E1E28] bg-[#060608] px-4 py-2 text-[11px] text-[#A1A1AA] select-text">
                 <span className="truncate">
                   {sessionInfo?.visitor_name} · {sessionInfo?.topic}
                 </span>
@@ -510,7 +526,7 @@ export const CraxsLiveChatWidget: React.FC<CraxsLiveChatWidgetProps> = ({
               </div>
 
               {/* Messages */}
-              <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 select-text">
+              <div className="flex-1 overflow-y-auto overscroll-contain p-3.5 space-y-2.5 select-text">
                 {messages.map((m) => (
                   <div
                     key={m.id}
@@ -526,12 +542,12 @@ export const CraxsLiveChatWidget: React.FC<CraxsLiveChatWidgetProps> = ({
                           ? 'bg-[#EF4444] text-[#FAFAFA]'
                           : m.sender === 'agent'
                           ? 'border border-[#10B981]/35 bg-[#10B981]/10 text-[#FAFAFA]'
-                          : 'border border-[#242429] bg-[#09090B] text-[#D4D4D8]'
+                          : 'border border-[#1E1E28] bg-[#060608] text-[#D4D4D8]'
                       }`}
                     >
                       {m.sender === 'agent' && (
                         <div className="mb-0.5 font-display text-[10px] font-semibold text-[#10B981]">
-                          {chatName} Support
+                          Live Chat Support
                         </div>
                       )}
                       <p className="whitespace-pre-wrap break-words">{m.body}</p>
@@ -544,20 +560,20 @@ export const CraxsLiveChatWidget: React.FC<CraxsLiveChatWidgetProps> = ({
               {/* Follow-up Composer */}
               <form
                 onSubmit={handleSendFollowUp}
-                className="flex items-center gap-2 border-t border-[#242429] bg-[#0F0F12] p-3"
+                className="flex shrink-0 items-center gap-2 border-t border-[#1E1E28] bg-[#060608] p-3"
               >
                 <input
                   type="text"
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
-                  aria-label="Reply to Craxs support"
+                  aria-label="Reply to Live Chat support"
                   placeholder="Write a message..."
-                  className="flex-1 rounded-lg border border-[#242429] bg-[#09090B] px-3 py-2 text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:border-[#EF4444] focus:outline-none"
+                  className="flex-1 rounded-lg border border-[#22222E] bg-[#0B0B10] px-3 py-2 text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:border-[#EF4444] focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={!replyText.trim() || sendingReply}
-                  aria-label="Send message to Craxs"
+                  aria-label="Send Live Chat message"
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#EF4444] text-[#FAFAFA] transition-colors hover:bg-[#DC2626] disabled:opacity-50 cursor-pointer shrink-0"
                 >
                   <Send className="h-3.5 w-3.5" />

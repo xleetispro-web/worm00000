@@ -132,19 +132,36 @@ function appendSetCookie(res: Response, cookieStr: string): void {
   }
 }
 
+function getSessionCookieAttributes(req?: Request): string {
+  const mode = (process.env.COOKIE_SECURE || 'auto').trim().toLowerCase();
+  let isHttps = false;
+  if (mode === 'true' || mode === '1') {
+    isHttps = true;
+  } else if (mode === 'false' || mode === '0') {
+    isHttps = false;
+  } else if (req) {
+    const fwdProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+    isHttps = Boolean(req.secure) || fwdProto.split(',').some((p) => p.trim() === 'https');
+  } else {
+    isHttps = true;
+  }
+  return isHttps ? 'HttpOnly; Secure; SameSite=None; Partitioned' : 'HttpOnly; SameSite=Lax';
+}
+
 // =============================================================================
 // Admin & Sub-Admin Session Cookies
 // =============================================================================
 export function issueAdminSessionCookie(
   res: Response,
   role: AdminRole = 'super_admin',
-  subAdminId: number | null = null
+  subAdminId: number | null = null,
+  req?: Request
 ): void {
   const rawToken = crypto.randomBytes(32).toString('hex');
   storeAdminSession(hashToken(rawToken), ADMIN_SESSION_TTL, role, subAdminId);
   appendSetCookie(
     res,
-    `${ADMIN_COOKIE_NAME}=${rawToken}; Path=/; Max-Age=${ADMIN_SESSION_TTL}; HttpOnly; Secure; SameSite=None; Partitioned`
+    `${ADMIN_COOKIE_NAME}=${rawToken}; Path=/; Max-Age=${ADMIN_SESSION_TTL}; ${getSessionCookieAttributes(req)}`
   );
 }
 
@@ -156,7 +173,7 @@ export function clearAdminSessionCookie(req: Request, res: Response): void {
   }
   appendSetCookie(
     res,
-    `${ADMIN_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+    `${ADMIN_COOKIE_NAME}=; Path=/; Max-Age=0; ${getSessionCookieAttributes(req)}`
   );
 }
 
@@ -249,13 +266,13 @@ function verifyUserJwt(token: string): { sub: number; jti: string } | null {
 // =============================================================================
 // User Account Session Cookies (HTTP-Only Signed JWT + DB Revocation)
 // =============================================================================
-export function issueUserSessionCookie(res: Response, accountId: number): void {
+export function issueUserSessionCookie(res: Response, accountId: number, req?: Request): void {
   const jti = crypto.randomBytes(24).toString('hex');
   storeUserSession(hashToken(jti), accountId, USER_SESSION_TTL);
   const jwt = signUserJwt(accountId, jti, USER_SESSION_TTL);
   appendSetCookie(
     res,
-    `${USER_COOKIE_NAME}=${jwt}; Path=/; Max-Age=${USER_SESSION_TTL}; HttpOnly; Secure; SameSite=None; Partitioned`
+    `${USER_COOKIE_NAME}=${jwt}; Path=/; Max-Age=${USER_SESSION_TTL}; ${getSessionCookieAttributes(req)}`
   );
 }
 
@@ -272,7 +289,7 @@ export function clearUserSessionCookie(req: Request, res: Response): void {
   }
   appendSetCookie(
     res,
-    `${USER_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+    `${USER_COOKIE_NAME}=; Path=/; Max-Age=0; ${getSessionCookieAttributes(req)}`
   );
 }
 

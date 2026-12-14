@@ -5,6 +5,11 @@ import { LandingPage } from './components/LandingPage';
 
 type AppRoute = 'landing' | 'chat' | 'admin' | 'manager';
 
+export interface LaunchChatOptions {
+  showTrialKeyBanner?: boolean;
+  trialAbuseBlocked?: boolean;
+}
+
 function getRoute(): AppRoute {
   const path = window.location.pathname;
   const hash = window.location.hash;
@@ -28,6 +33,10 @@ function getRoute(): AppRoute {
 export default function App() {
   const [route, setRoute] = useState<AppRoute>(getRoute);
   const [pendingPrompt, setPendingPrompt] = useState<string>('');
+  const [trialBannerState, setTrialBannerState] = useState<{
+    show: boolean;
+    trialAbuseBlocked: boolean;
+  }>({ show: false, trialAbuseBlocked: false });
 
   useEffect(() => {
     const onRouteChange = () => setRoute(getRoute());
@@ -39,9 +48,15 @@ export default function App() {
     };
   }, []);
 
-  const navigateToChat = useCallback((initialPrompt?: string) => {
+  const navigateToChat = useCallback((initialPrompt?: string, options?: LaunchChatOptions) => {
     if (typeof initialPrompt === 'string' && initialPrompt.trim()) {
       setPendingPrompt(initialPrompt.trim());
+    }
+    if (options?.showTrialKeyBanner) {
+      setTrialBannerState({
+        show: true,
+        trialAbuseBlocked: Boolean(options.trialAbuseBlocked),
+      });
     }
     if (window.location.pathname !== '/chat' || window.location.hash) {
       window.history.pushState({}, '', '/chat');
@@ -62,6 +77,10 @@ export default function App() {
     setPendingPrompt('');
   }, []);
 
+  const dismissTrialBanner = useCallback(() => {
+    setTrialBannerState({ show: false, trialAbuseBlocked: false });
+  }, []);
+
   if (route === 'admin' || route === 'manager') {
     return (
       <AdminDashboard
@@ -77,6 +96,9 @@ export default function App() {
         onNavigateHome={navigateToLanding}
         initialPrompt={pendingPrompt}
         onConsumeInitialPrompt={consumeInitialPrompt}
+        initialShowTrialBanner={trialBannerState.show}
+        initialTrialAbuseBlocked={trialBannerState.trialAbuseBlocked}
+        onDismissInitialTrialBanner={dismissTrialBanner}
       />
     );
   }
