@@ -1,0 +1,6 @@
+{
+  "name": "TPT",
+  "description": "Minimal dark-mode AI chat platform with cryptocurrency subscription checkout, free-trial enforcement, and Super Admin Panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
